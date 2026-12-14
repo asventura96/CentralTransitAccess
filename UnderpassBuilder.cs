@@ -8,95 +8,197 @@ namespace CentralTransitAccess
 {
     public static class UnderpassBuilder
     {
-        private const float Depth = 6.0f;
-        private const float StairRun = 2.0f;
-        private const float MinSpacing = 6.0f;
+        private const float MinSpacing = 8.0f;
 
-        private static NetInfo _pedConnInfo;
-        private static PropInfo _shelterPropInfo;
-        private static PropInfo _accessPropInfo;
+        private static NetInfo _groundPathInfo;
+        private static NetInfo _elevatedPathInfo;
+        private static NetInfo _slopePathInfo;
+        private static NetInfo _tunnelPathInfo;
+
+        public static RenderAsset BrtCentralAsset { get; private set; }
+        public static RenderAsset TramCentralAsset { get; private set; }
+        public static RenderAsset LateralStopAsset { get; private set; }
 
         public static void CachePrefabs()
         {
-            // Prioriza 'Pedestrian Connection Inside' porque não gruda os nós na altura do terreno
-            _pedConnInfo = FindLoadedNet(new[]
+            if (PrefabCollection<NetInfo>.LoadedCount() == 0)
+                return;
+
+            ResolvePedestrianPath(ModSettings.PedestrianPathName.value);
+
+            BrtCentralAsset = ResolveAssetSetting(ModSettings.BrtCentralStopAsset.value, new[]
             {
-                "Pedestrian Connection Inside",
-                "Pedestrian Connection Underground",
-                "Pedestrian Connection",
-                "Pedestrian Pavement"
+                "2486211405.",
+                "3786883684.",
+                "2863277495.",
+                "Bus Stop Large",
+                "Bus Stop"
             });
 
-            _shelterPropInfo = FindLoadedProp(new[]
+            TramCentralAsset = ResolveAssetSetting(ModSettings.TramCentralStopAsset.value, new[]
+            {
+                "2863277495.",
+                "3786883684.",
+                "2486211405.",
+                "Tram Stop Large",
+                "Tram Stop"
+            });
+
+            LateralStopAsset = ResolveAssetSetting(ModSettings.LateralStopAsset.value, new[]
             {
                 "Bus Stop Large",
                 "Bus Stop Small",
-                "Bus Stop",
-                "Tram Stop Large",
-                "Tram Stop Small",
-                "Sightseeing Bus Stop"
+                "Bus Stop"
             });
 
-            _accessPropInfo = FindLoadedProp(new[]
-            {
-                "Bus Stop Small",
-                "Bus Stop",
-                "Information Booth",
-                "Bollard"
-            });
-
-            Debug.Log($"[CentralTransitAccess] Cache concluído. Rede: '{_pedConnInfo?.name ?? "nenhuma"}', Abrigo: '{_shelterPropInfo?.name ?? "nenhum"}', Acesso: '{_accessPropInfo?.name ?? "nenhum"}'.");
+            Debug.Log($"[CentralTransitAccess] Cache v0.10: Caminho='{_groundPathInfo?.name ?? "nenhum"}', Elev='{_elevatedPathInfo?.name ?? "nenhum"}', Slope='{_slopePathInfo?.name ?? "nenhum"}', Tunnel='{_tunnelPathInfo?.name ?? "nenhum"}'.");
         }
 
         public static void ClearCache()
         {
-            _pedConnInfo = null;
-            _shelterPropInfo = null;
-            _accessPropInfo = null;
+            _groundPathInfo = null;
+            _elevatedPathInfo = null;
+            _slopePathInfo = null;
+            _tunnelPathInfo = null;
+            BrtCentralAsset = null;
+            TramCentralAsset = null;
+            LateralStopAsset = null;
+            TransitStopScanner.Clear();
         }
 
-        private static NetInfo FindLoadedNet(string[] candidates)
+        private static void ResolvePedestrianPath(string preferredName)
         {
+            _groundPathInfo = null;
+            _elevatedPathInfo = null;
+            _slopePathInfo = null;
+            _tunnelPathInfo = null;
+
+            string[] candidates =
+            {
+                preferredName,
+                "Pedestrian Pavement",
+                "Pedestrian Gravel",
+                "Park Path 01"
+            };
+
             uint count = (uint)PrefabCollection<NetInfo>.LoadedCount();
             for (int c = 0; c < candidates.Length; c++)
             {
                 string target = candidates[c];
+                if (string.IsNullOrEmpty(target)) continue;
+
                 for (uint i = 0; i < count; i++)
                 {
                     NetInfo info = PrefabCollection<NetInfo>.GetLoaded(i);
-                    if (info != null && string.Equals(info.name, target, StringComparison.OrdinalIgnoreCase))
-                        return info;
+                    if (info == null || !string.Equals(info.name, target, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (info.m_netAI is PedestrianPathAI ai && ai.m_elevatedInfo != null)
+                    {
+                        _groundPathInfo = info;
+                        _elevatedPathInfo = ai.m_elevatedInfo;
+                        _slopePathInfo = ai.m_slopeInfo;
+                        _tunnelPathInfo = ai.m_tunnelInfo;
+                        return;
+                    }
                 }
             }
-            return null;
-        }
 
-        private static PropInfo FindLoadedProp(string[] candidates)
-        {
-            uint count = (uint)PrefabCollection<PropInfo>.LoadedCount();
-            for (int c = 0; c < candidates.Length; c++)
+            // Fallback: pega qualquer PedestrianPathAI válido com slope/tunnel ou elevated
+            for (uint i = 0; i < count; i++)
             {
-                string target = candidates[c];
-                for (uint i = 0; i < count; i++)
+                NetInfo info = PrefabCollection<NetInfo>.GetLoaded(i);
+                if (info?.m_netAI is PedestrianPathAI ai && ai.m_elevatedInfo != null && ai.m_tunnelInfo != null)
                 {
-                    PropInfo info = PrefabCollection<PropInfo>.GetLoaded(i);
-                    if (info != null && string.Equals(info.name, target, StringComparison.OrdinalIgnoreCase))
-                        return info;
+                    _groundPathInfo = info;
+                    _elevatedPathInfo = ai.m_elevatedInfo;
+                    _slopePathInfo = ai.m_slopeInfo;
+                    _tunnelPathInfo = ai.m_tunnelInfo;
+                    return;
                 }
+            }
+        }
+
+        private static RenderAsset ResolveAssetSetting(string settingValue, string[] autoCandidates)
+        {
+            if (string.Equals(settingValue, ModSettings.NoneOption, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            if (!string.IsNullOrEmpty(settingValue) &&
+                !string.Equals(settingValue, ModSettings.AutoOption, StringComparison.OrdinalIgnoreCase))
+            {
+                RenderAsset exact = FindLoadedAssetExact(settingValue);
+                if (exact != null) return exact;
+            }
+
+            for (int i = 0; i < autoCandidates.Length; i++)
+            {
+                RenderAsset found = FindLoadedAssetContains(autoCandidates[i]);
+                if (found != null) return found;
             }
             return null;
         }
 
-        public static bool GetPedestrianPositions(
+        private static RenderAsset FindLoadedAssetExact(string exactName)
+        {
+            uint pCount = (uint)PrefabCollection<PropInfo>.LoadedCount();
+            for (uint i = 0; i < pCount; i++)
+            {
+                PropInfo p = PrefabCollection<PropInfo>.GetLoaded(i);
+                if (p != null && p.m_mesh != null && string.Equals(p.name, exactName, StringComparison.OrdinalIgnoreCase))
+                    return new RenderAsset { Name = p.name, Prop = p };
+            }
+
+            uint bCount = (uint)PrefabCollection<BuildingInfo>.LoadedCount();
+            for (uint i = 0; i < bCount; i++)
+            {
+                BuildingInfo b = PrefabCollection<BuildingInfo>.GetLoaded(i);
+                if (b != null && b.m_mesh != null && string.Equals(b.name, exactName, StringComparison.OrdinalIgnoreCase))
+                    return new RenderAsset { Name = b.name, Building = b };
+            }
+            return null;
+        }
+
+        private static RenderAsset FindLoadedAssetContains(string pattern)
+        {
+            string lower = pattern.ToLowerInvariant();
+
+            uint pCount = (uint)PrefabCollection<PropInfo>.LoadedCount();
+            for (uint i = 0; i < pCount; i++)
+            {
+                PropInfo p = PrefabCollection<PropInfo>.GetLoaded(i);
+                if (p != null && p.m_mesh != null && !string.IsNullOrEmpty(p.name) && p.name.ToLowerInvariant().Contains(lower))
+                    return new RenderAsset { Name = p.name, Prop = p };
+            }
+
+            uint bCount = (uint)PrefabCollection<BuildingInfo>.LoadedCount();
+            for (uint i = 0; i < bCount; i++)
+            {
+                BuildingInfo b = PrefabCollection<BuildingInfo>.GetLoaded(i);
+                if (b != null && b.m_mesh != null && !string.IsNullOrEmpty(b.name) && b.name.ToLowerInvariant().Contains(lower))
+                    return new RenderAsset { Name = b.name, Building = b };
+            }
+            return null;
+        }
+
+        public static bool GetCrossingGeometry(
             ushort segmentId,
             Vector3 hitPosition,
-            out Vector3 leftPos,
-            out Vector3 centerPos,
-            out Vector3 rightPos,
-            out Vector3 roadDir,
-            out Vector3 roadRight)
+            bool flipDirection,
+            out Vector3 leftBase,
+            out Vector3 centerBase,
+            out Vector3 rightBase,
+            out Vector3 leftEntry,
+            out Vector3 centerEntry,
+            out Vector3 rightEntry,
+            out Vector3 rampDir,
+            out Vector3 roadRight,
+            out bool hasCenterAccess)
         {
-            leftPos = centerPos = rightPos = roadDir = roadRight = Vector3.zero;
+            leftBase = centerBase = rightBase = Vector3.zero;
+            leftEntry = centerEntry = rightEntry = Vector3.zero;
+            rampDir = roadRight = Vector3.zero;
+            hasCenterAccess = false;
 
             NetManager nm = Singleton<NetManager>.instance;
             if (segmentId == 0 || (nm.m_segments.m_buffer[segmentId].m_flags & NetSegment.Flags.Created) == 0)
@@ -143,17 +245,44 @@ namespace CentralTransitAccess
                 }
             }
 
-            float fallbackOffset = Mathf.Max(roadInfo.m_halfWidth - 1.5f, 4.0f);
-            float leftOffset = pedLaneCount >= 2 ? minLanePos : -fallbackOffset;
-            float rightOffset = pedLaneCount >= 2 ? maxLanePos : fallbackOffset;
-            float midOffset = (pedLaneCount >= 3 && bestCenterDist < (roadInfo.m_halfWidth * 0.5f)) ? centerLanePos : 0f;
+            // Posiciona as rampas externas na borda externa da calçada para não invadir a pista de carros
+            float leftOffset = pedLaneCount >= 2 ? minLanePos : -Mathf.Max(roadInfo.m_halfWidth - 1.5f, 4.0f);
+            float rightOffset = pedLaneCount >= 2 ? maxLanePos : Mathf.Max(roadInfo.m_halfWidth - 1.5f, 4.0f);
 
-            leftPos = axisPos + right * leftOffset;
-            centerPos = axisPos + right * midOffset;
-            rightPos = axisPos + right * rightOffset;
-            roadDir = dir;
+            bool medianExists = pedLaneCount >= 3 && bestCenterDist < (roadInfo.m_halfWidth * 0.45f);
+            hasCenterAccess = medianExists && ModSettings.IncludeCenterRamp.value;
+            float midOffset = medianExists ? centerLanePos : 0f;
+
+            rampDir = flipDirection ? -dir : dir;
             roadRight = right;
+
+            float rampLen = Mathf.Clamp(ModSettings.RampLength.value, 14f, 36f);
+
+            leftBase = axisPos + right * leftOffset;
+            centerBase = axisPos + right * midOffset;
+            rightBase = axisPos + right * rightOffset;
+
+            leftEntry = SampleSurface(leftBase - rampDir * rampLen, leftBase.y);
+            centerEntry = SampleSurface(centerBase - rampDir * rampLen, centerBase.y);
+            rightEntry = SampleSurface(rightBase - rampDir * rampLen, rightBase.y);
+
             return true;
+        }
+
+        private static Vector3 SampleSurface(Vector3 pos, float fallbackY)
+        {
+            TerrainManager tm = Singleton<TerrainManager>.instance;
+            if (tm != null)
+            {
+                float terrainY = tm.SampleRawHeightSmooth(pos);
+                if (Mathf.Abs(terrainY - fallbackY) < 4f)
+                {
+                    pos.y = terrainY;
+                    return pos;
+                }
+            }
+            pos.y = fallbackY;
+            return pos;
         }
 
         public static UnderpassRecord FindNearest(Vector3 worldPos, float maxDistance)
@@ -167,10 +296,13 @@ namespace CentralTransitAccess
                 for (int i = 0; i < list.Count; i++)
                 {
                     UnderpassRecord rec = list[i];
-                    float dCenter = (rec.CenterPos - worldPos).sqrMagnitude;
                     float dLeft = (rec.LeftPos - worldPos).sqrMagnitude;
                     float dRight = (rec.RightPos - worldPos).sqrMagnitude;
-                    float d = Mathf.Min(dCenter, Mathf.Min(dLeft, dRight));
+                    float d = Mathf.Min(dLeft, dRight);
+                    if (rec.HasCenterAccess)
+                    {
+                        d = Mathf.Min(d, (rec.CenterPos - worldPos).sqrMagnitude);
+                    }
 
                     if (d < bestSqr)
                     {
@@ -182,114 +314,152 @@ namespace CentralTransitAccess
             return best;
         }
 
-        public static bool BuildUnderpass(ushort segmentId, Vector3 hitPosition)
+        public static bool BuildCrossing(ushort segmentId, Vector3 hitPosition, bool flipDirection)
         {
-            if (_pedConnInfo == null)
+            if (_groundPathInfo == null)
             {
-                Debug.LogError("[CentralTransitAccess] Prefab de rede não está em cache.");
+                Debug.LogError("[CentralTransitAccess] Nenhum caminho de pedestres carregado em cache.");
                 return false;
             }
 
-            if (!GetPedestrianPositions(
+            if (!GetCrossingGeometry(
                 segmentId,
                 hitPosition,
-                out Vector3 leftSurface,
-                out Vector3 centerSurface,
-                out Vector3 rightSurface,
-                out Vector3 dir,
-                out Vector3 right))
+                flipDirection,
+                out Vector3 leftBase,
+                out Vector3 centerBase,
+                out Vector3 rightBase,
+                out Vector3 leftEntry,
+                out Vector3 centerEntry,
+                out Vector3 rightEntry,
+                out Vector3 rampDir,
+                out Vector3 right,
+                out bool hasCenterAccess))
             {
                 return false;
             }
 
-            if (FindNearest(centerSurface, MinSpacing) != null)
+            if (FindNearest(centerBase, MinSpacing) != null)
             {
-                Debug.Log("[CentralTransitAccess] Já existe uma passagem neste ponto (use Shift+Clique para remover).");
+                Debug.Log("[CentralTransitAccess] Já existe uma travessia neste ponto (use Shift+Clique para remover).");
                 return false;
             }
 
-            Vector3 stairOffset = dir * StairRun + Vector3.down * Depth;
-            Vector3 leftSub = leftSurface + stairOffset;
-            Vector3 centerSub = centerSurface + stairOffset;
-            Vector3 rightSub = rightSurface + stairOffset;
+            bool elevated = ModSettings.UseElevatedBridge.value;
+            float vOffset = Mathf.Clamp(ModSettings.VerticalOffset.value, 6f, 12f);
+
+            NetInfo spanInfo;
+            NetInfo rampInfo;
+            if (elevated)
+            {
+                spanInfo = _elevatedPathInfo ?? _groundPathInfo;
+                rampInfo = spanInfo;
+            }
+            else
+            {
+                spanInfo = _tunnelPathInfo ?? _groundPathInfo;
+                rampInfo = _slopePathInfo ?? spanInfo;
+            }
+
+            Vector3 deltaY = elevated ? (Vector3.up * vOffset) : (Vector3.down * vOffset);
+            Vector3 leftSpan = leftBase + deltaY;
+            Vector3 centerSpan = centerBase + deltaY;
+            Vector3 rightSpan = rightBase + deltaY;
 
             NetManager nm = Singleton<NetManager>.instance;
             SimulationManager sim = Singleton<SimulationManager>.instance;
             Randomizer rand = sim.m_randomizer;
 
-            bool ok = true;
-            ok &= nm.CreateNode(out ushort nLeftTop, ref rand, _pedConnInfo, leftSurface, sim.m_currentBuildIndex++);
-            ok &= nm.CreateNode(out ushort nCenterTop, ref rand, _pedConnInfo, centerSurface, sim.m_currentBuildIndex++);
-            ok &= nm.CreateNode(out ushort nRightTop, ref rand, _pedConnInfo, rightSurface, sim.m_currentBuildIndex++);
+            List<ushort> nodeIds = new List<ushort>(6);
+            List<ushort> segIds = new List<ushort>(5);
 
-            ok &= nm.CreateNode(out ushort nLeftBot, ref rand, _pedConnInfo, leftSub, sim.m_currentBuildIndex++);
-            ok &= nm.CreateNode(out ushort nCenterBot, ref rand, _pedConnInfo, centerSub, sim.m_currentBuildIndex++);
-            ok &= nm.CreateNode(out ushort nRightBot, ref rand, _pedConnInfo, rightSub, sim.m_currentBuildIndex++);
+            bool ok = true;
+            // Nós de entrada na superfície (calçada esquerda e direita)
+            ok &= nm.CreateNode(out ushort nLeftEntry, ref rand, _groundPathInfo, leftEntry, sim.m_currentBuildIndex++);
+            ok &= nm.CreateNode(out ushort nRightEntry, ref rand, _groundPathInfo, rightEntry, sim.m_currentBuildIndex++);
+
+            // Nós do nível do túnel (-9m) ou da passarela (+9m)
+            ok &= nm.CreateNode(out ushort nLeftSpan, ref rand, spanInfo, leftSpan, sim.m_currentBuildIndex++);
+            ok &= nm.CreateNode(out ushort nRightSpan, ref rand, spanInfo, rightSpan, sim.m_currentBuildIndex++);
+
+            ushort nCenterEntry = 0;
+            ushort nCenterSpan = 0;
+            if (hasCenterAccess)
+            {
+                ok &= nm.CreateNode(out nCenterEntry, ref rand, _groundPathInfo, centerEntry, sim.m_currentBuildIndex++);
+                ok &= nm.CreateNode(out nCenterSpan, ref rand, spanInfo, centerSpan, sim.m_currentBuildIndex++);
+            }
 
             if (!ok)
             {
-                Debug.LogError("[CentralTransitAccess] Falha ao criar nós da passagem subterrânea.");
+                Debug.LogError("[CentralTransitAccess] Falha ao criar nós das rampas reais.");
                 return false;
             }
 
-            // Garante que os 3 nós inferiores fiquem marcados como subterrâneos na profundidade exata
-            ForceUndergroundNode(nm, nLeftBot, leftSub);
-            ForceUndergroundNode(nm, nCenterBot, centerSub);
-            ForceUndergroundNode(nm, nRightBot, rightSub);
+            ConfigureSpanNode(nm, nLeftSpan, leftSpan, elevated, vOffset);
+            ConfigureSpanNode(nm, nRightSpan, rightSpan, elevated, vOffset);
+            nodeIds.AddRange(new[] { nLeftEntry, nRightEntry, nLeftSpan, nRightSpan });
 
-            List<ushort> segIds = new List<ushort>(5);
-            if (CreateLink(nm, ref rand, _pedConnInfo, nLeftTop, nLeftBot, dir, -dir, sim, out ushort s1)) segIds.Add(s1);
-            if (CreateLink(nm, ref rand, _pedConnInfo, nCenterTop, nCenterBot, dir, -dir, sim, out ushort s2)) segIds.Add(s2);
-            if (CreateLink(nm, ref rand, _pedConnInfo, nRightTop, nRightBot, dir, -dir, sim, out ushort s3)) segIds.Add(s3);
-            if (CreateLink(nm, ref rand, _pedConnInfo, nLeftBot, nCenterBot, right, -right, sim, out ushort s4)) segIds.Add(s4);
-            if (CreateLink(nm, ref rand, _pedConnInfo, nCenterBot, nRightBot, right, -right, sim, out ushort s5)) segIds.Add(s5);
-
-            nm.UpdateNode(nLeftTop);
-            nm.UpdateNode(nCenterTop);
-            nm.UpdateNode(nRightTop);
-            nm.UpdateNode(nLeftBot);
-            nm.UpdateNode(nCenterBot);
-            nm.UpdateNode(nRightBot);
-
-            List<ushort> propIds = new List<ushort>(3);
-            float roadAngle = Mathf.Atan2(dir.x, dir.z);
-            PropManager pm = Singleton<PropManager>.instance;
-
-            if (_shelterPropInfo != null && pm.CreateProp(out ushort pCenter, ref rand, _shelterPropInfo, centerSurface, roadAngle, true))
-                propIds.Add(pCenter);
-
-            if (_accessPropInfo != null)
+            if (hasCenterAccess)
             {
-                if (pm.CreateProp(out ushort pLeft, ref rand, _accessPropInfo, leftSurface, roadAngle + Mathf.PI * 0.5f, true))
-                    propIds.Add(pLeft);
-                if (pm.CreateProp(out ushort pRight, ref rand, _accessPropInfo, rightSurface, roadAngle - Mathf.PI * 0.5f, true))
-                    propIds.Add(pRight);
+                ConfigureSpanNode(nm, nCenterSpan, centerSpan, elevated, vOffset);
+                nodeIds.Add(nCenterEntry);
+                nodeIds.Add(nCenterSpan);
             }
+
+            // 1. Rampas reais paralelas às calçadas externas (superfície -> túnel/passarela)
+            if (CreateLink(nm, ref rand, rampInfo, nLeftEntry, nLeftSpan, rampDir, -rampDir, sim, out ushort sL)) segIds.Add(sL);
+            if (CreateLink(nm, ref rand, rampInfo, nRightEntry, nRightSpan, rampDir, -rampDir, sim, out ushort sR)) segIds.Add(sR);
+
+            // 2. Rampa central (se houver ilha BRT/VLT) + travessia horizontal
+            if (hasCenterAccess)
+            {
+                if (CreateLink(nm, ref rand, rampInfo, nCenterEntry, nCenterSpan, rampDir, -rampDir, sim, out ushort sC)) segIds.Add(sC);
+                if (CreateLink(nm, ref rand, spanInfo, nLeftSpan, nCenterSpan, right, -right, sim, out ushort sLC)) segIds.Add(sLC);
+                if (CreateLink(nm, ref rand, spanInfo, nCenterSpan, nRightSpan, right, -right, sim, out ushort sCR)) segIds.Add(sCR);
+            }
+            else
+            {
+                if (CreateLink(nm, ref rand, spanInfo, nLeftSpan, nRightSpan, right, -right, sim, out ushort sLR)) segIds.Add(sLR);
+            }
+
+            for (int i = 0; i < nodeIds.Count; i++)
+                nm.UpdateNode(nodeIds[i]);
+
+            for (int i = 0; i < segIds.Count; i++)
+                nm.UpdateSegment(segIds[i]);
 
             sim.m_randomizer = rand;
 
+            float roadAngle = Mathf.Atan2(rampDir.x, rampDir.z);
             lock (StationDataManager.SyncRoot)
             {
                 StationDataManager.Records.Add(new UnderpassRecord
                 {
-                    LeftPos = leftSurface,
-                    CenterPos = centerSurface,
-                    RightPos = rightSurface,
-                    NodeIds = new[] { nLeftTop, nCenterTop, nRightTop, nLeftBot, nCenterBot, nRightBot },
+                    LeftPos = leftBase,
+                    CenterPos = centerBase,
+                    RightPos = rightBase,
+                    Angle = roadAngle,
+                    HasCenterAccess = hasCenterAccess,
+                    NodeIds = nodeIds.ToArray(),
                     SegmentIds = segIds.ToArray(),
-                    PropIds = propIds.ToArray()
+                    PropIds = new ushort[0]
                 });
             }
 
-            Debug.Log($"[CentralTransitAccess] Passagem subterrânea (-{Depth}m) criada no seg {segmentId} ({segIds.Count} segs, {propIds.Count} props).");
+            Debug.Log($"[CentralTransitAccess] {(elevated ? "Passarela Elevada" : "Túnel Subterrâneo")} real criado no seg {segmentId} ({(hasCenterAccess ? "Esq + Centro + Dir" : "Esq + Dir")}).");
             return true;
         }
 
-        private static void ForceUndergroundNode(NetManager nm, ushort nodeId, Vector3 pos)
+        private static void ConfigureSpanNode(NetManager nm, ushort nodeId, Vector3 pos, bool elevated, float vOffset)
         {
             nm.m_nodes.m_buffer[nodeId].m_position = pos;
-            nm.m_nodes.m_buffer[nodeId].m_flags |= NetNode.Flags.Underground;
-            nm.m_nodes.m_buffer[nodeId].m_elevation = (byte)Mathf.Clamp(Mathf.RoundToInt(Depth), 1, 255);
+            if (elevated)
+                nm.m_nodes.m_buffer[nodeId].m_flags &= ~NetNode.Flags.Underground;
+            else
+                nm.m_nodes.m_buffer[nodeId].m_flags |= NetNode.Flags.Underground;
+
+            nm.m_nodes.m_buffer[nodeId].m_elevation = (byte)Mathf.Clamp(Mathf.RoundToInt(vOffset), 1, 255);
         }
 
         public static bool RemoveUnderpass(UnderpassRecord rec)
@@ -334,7 +504,7 @@ namespace CentralTransitAccess
                 StationDataManager.Records.Remove(rec);
             }
 
-            Debug.Log("[CentralTransitAccess] Passagem subterrânea e props removidos com sucesso.");
+            Debug.Log("[CentralTransitAccess] Travessia removida com sucesso.");
             return true;
         }
 
@@ -354,3 +524,4 @@ namespace CentralTransitAccess
         }
     }
 }
+
