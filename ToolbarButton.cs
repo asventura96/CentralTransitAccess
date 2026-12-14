@@ -5,6 +5,8 @@ namespace CentralTransitAccess
 {
     public class HotkeyListener : MonoBehaviour
     {
+        public static int SuppressPauseFrames;
+
         private void Update()
         {
             bool alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
@@ -12,6 +14,22 @@ namespace CentralTransitAccess
             if (alt && shift && Input.GetKeyDown(KeyCode.C))
             {
                 AccessTool.Toggle();
+            }
+        }
+
+        private void LateUpdate()
+        {
+            if (SuppressPauseFrames > 0)
+            {
+                SuppressPauseFrames--;
+                if (UIView.library != null)
+                {
+                    UIComponent pauseMenu = UIView.library.Get("PauseMenu");
+                    if (pauseMenu != null && pauseMenu.isVisible)
+                    {
+                        UIView.library.Hide("PauseMenu");
+                    }
+                }
             }
         }
     }
@@ -37,15 +55,15 @@ namespace CentralTransitAccess
 
             _button.name = "CentralTransitAccessButton";
             _button.text = "CTA";
-            _button.tooltip = "Central Transit Access (Alt+Shift+C)\nArraste para mover o botão\nClique esquerdo na via: criar acesso subterrâneo\nShift + Clique esquerdo: remover acesso\nClique direito / ESC: sair";
-            _button.width = 48f;
+            _button.width = 52f;
             _button.height = 36f;
             _button.normalBgSprite = "OptionBase";
             _button.hoveredBgSprite = "OptionBaseHovered";
             _button.pressedBgSprite = "OptionBasePressed";
             _button.focusedBgSprite = "OptionBaseFocused";
             _button.textColor = Color.white;
-            _button.relativePosition = new Vector3(120f, 12f);
+            _button.relativePosition = new Vector3(ModSettings.ButtonPosX.value, ModSettings.ButtonPosY.value, 0f);
+            UpdateTooltip();
 
             _button.eventMouseDown += (c, p) =>
             {
@@ -78,9 +96,17 @@ namespace CentralTransitAccess
 
             _button.eventMouseUp += (c, p) =>
             {
-                if (_dragging && !_wasDragged && p.buttons.IsFlagSet(UIMouseButton.Left))
+                if (_dragging && p.buttons.IsFlagSet(UIMouseButton.Left))
                 {
-                    AccessTool.Toggle();
+                    if (_wasDragged)
+                    {
+                        ModSettings.ButtonPosX.value = _button.relativePosition.x;
+                        ModSettings.ButtonPosY.value = _button.relativePosition.y;
+                    }
+                    else
+                    {
+                        AccessTool.Toggle();
+                    }
                 }
                 _dragging = false;
                 _wasDragged = false;
@@ -90,11 +116,28 @@ namespace CentralTransitAccess
             _hotkeyObj.AddComponent<HotkeyListener>();
         }
 
+        private static void UpdateTooltip()
+        {
+            if (_button == null) return;
+            string modo = ModSettings.UseElevatedBridge.value ? "Passarela Elevada" : "Túnel Subterrâneo";
+            _button.tooltip = $"Central Transit Access (Alt+Shift+C)\nModo atual: {modo} (TAB alterna)\nR: inverter sentido das rampas\nClique esquerdo: construir | Shift + Clique: remover\nArraste o botão para mover";
+        }
+
         public static void UpdateVisual(bool active)
         {
             if (_button != null)
             {
-                _button.textColor = active ? new Color32(0, 230, 140, 255) : Color.white;
+                _button.text = "CTA";
+                if (!active)
+                {
+                    _button.textColor = Color.white;
+                }
+                else
+                {
+                    bool elev = ModSettings.UseElevatedBridge.value;
+                    _button.textColor = elev ? new Color32(255, 175, 45, 255) : new Color32(0, 230, 140, 255);
+                }
+                UpdateTooltip();
             }
         }
 
@@ -102,12 +145,12 @@ namespace CentralTransitAccess
         {
             if (_button != null)
             {
-                Object.Destroy(_button.gameObject);
+                UnityEngine.Object.Destroy(_button.gameObject);
                 _button = null;
             }
             if (_hotkeyObj != null)
             {
-                Object.Destroy(_hotkeyObj);
+                UnityEngine.Object.Destroy(_hotkeyObj);
                 _hotkeyObj = null;
             }
         }

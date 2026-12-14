@@ -1,4 +1,5 @@
 ﻿using ColossalFramework;
+using ColossalFramework.Math;
 using UnityEngine;
 
 namespace CentralTransitAccess
@@ -10,6 +11,7 @@ namespace CentralTransitAccess
         private ushort _hoveredSegment;
         private Vector3 _hitPosition;
         private bool _validHover;
+        private bool _flipDirection;
         private UnderpassRecord _hoveredForDelete;
 
         public static void Initialize()
@@ -30,7 +32,7 @@ namespace CentralTransitAccess
                 {
                     ToolsModifierControl.SetTool<DefaultTool>();
                 }
-                Object.Destroy(Instance);
+                UnityEngine.Object.Destroy(Instance);
                 Instance = null;
             }
         }
@@ -72,8 +74,20 @@ namespace CentralTransitAccess
 
             if (Input.GetKeyDown(KeyCode.Escape))
             {
+                HotkeyListener.SuppressPauseFrames = 2;
                 ToolsModifierControl.SetTool<DefaultTool>();
                 return;
+            }
+
+            if (Input.GetKeyDown(KeyCode.Tab))
+            {
+                ModSettings.UseElevatedBridge.value = !ModSettings.UseElevatedBridge.value;
+                ToolbarButton.UpdateVisual(true);
+            }
+
+            if (Input.GetKeyDown(KeyCode.R))
+            {
+                _flipDirection = !_flipDirection;
             }
 
             if (m_toolController.IsInsideUI)
@@ -111,13 +125,6 @@ namespace CentralTransitAccess
 
         protected override void OnToolGUI(Event e)
         {
-            if (e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape)
-            {
-                ToolsModifierControl.SetTool<DefaultTool>();
-                e.Use();
-                return;
-            }
-
             if (m_toolController.IsInsideUI) return;
 
             if (e.type == EventType.MouseDown && e.button == 0)
@@ -135,9 +142,10 @@ namespace CentralTransitAccess
                 {
                     ushort segId = _hoveredSegment;
                     Vector3 pos = _hitPosition;
+                    bool flip = _flipDirection;
                     Singleton<SimulationManager>.instance.AddAction(() =>
                     {
-                        UnderpassBuilder.BuildUnderpass(segId, pos);
+                        UnderpassBuilder.BuildCrossing(segId, pos, flip);
                     });
                     e.Use();
                 }
@@ -153,6 +161,7 @@ namespace CentralTransitAccess
         {
             base.RenderOverlay(cameraInfo);
 
+            OverlayEffect oe = RenderManager.instance.OverlayEffect;
             Color cCreated = new Color(1f, 0.85f, 0.1f, 0.85f);
             Color cDelete = new Color(1f, 0.2f, 0.2f, 0.95f);
 
@@ -163,30 +172,39 @@ namespace CentralTransitAccess
                 {
                     UnderpassRecord rec = list[i];
                     Color col = (rec == _hoveredForDelete) ? cDelete : cCreated;
-                    RenderManager.instance.OverlayEffect.DrawCircle(cameraInfo, col, rec.CenterPos, 3.8f, -1f, 1280f, false, true);
-                    RenderManager.instance.OverlayEffect.DrawCircle(cameraInfo, col, rec.LeftPos, 2.8f, -1f, 1280f, false, true);
-                    RenderManager.instance.OverlayEffect.DrawCircle(cameraInfo, col, rec.RightPos, 2.8f, -1f, 1280f, false, true);
+                    if (rec.HasCenterAccess)
+                        oe.DrawCircle(cameraInfo, col, rec.CenterPos, 2.8f, -1f, 1280f, false, true);
+                    oe.DrawCircle(cameraInfo, col, rec.LeftPos, 2.4f, -1f, 1280f, false, true);
+                    oe.DrawCircle(cameraInfo, col, rec.RightPos, 2.4f, -1f, 1280f, false, true);
                 }
             }
 
             if (IsShiftHeld() || !_validHover || _hoveredSegment == 0) return;
 
-            if (!UnderpassBuilder.GetPedestrianPositions(
+            if (!UnderpassBuilder.GetCrossingPoints(
                 _hoveredSegment,
                 _hitPosition,
+                _flipDirection,
                 out Vector3 leftPos,
                 out Vector3 centerPos,
                 out Vector3 rightPos,
                 out _,
-                out _))
+                out _,
+                out bool hasCenterAccess))
                 return;
 
-            Color cCenter = new Color(0f, 0.9f, 0.5f, 0.85f);
-            Color cSide = new Color(0.2f, 0.6f, 1f, 0.85f);
+            bool elevated = ModSettings.UseElevatedBridge.value;
+            Color cSpan = elevated ? new Color(1f, 0.55f, 0f, 0.9f) : new Color(0f, 0.9f, 0.5f, 0.9f);
+            Color cAccess = elevated ? new Color(1f, 0.8f, 0.25f, 0.9f) : new Color(0.2f, 0.65f, 1f, 0.9f);
 
-            RenderManager.instance.OverlayEffect.DrawCircle(cameraInfo, cCenter, centerPos, 4f, -1f, 1280f, false, true);
-            RenderManager.instance.OverlayEffect.DrawCircle(cameraInfo, cSide, leftPos, 3f, -1f, 1280f, false, true);
-            RenderManager.instance.OverlayEffect.DrawCircle(cameraInfo, cSide, rightPos, 3f, -1f, 1280f, false, true);
+            oe.DrawSegment(cameraInfo, cSpan, new Segment3(leftPos, rightPos), 2.0f, 0f, -1f, 1280f, false, true);
+            oe.DrawCircle(cameraInfo, cAccess, leftPos, 2.4f, -1f, 1280f, false, true);
+            oe.DrawCircle(cameraInfo, cAccess, rightPos, 2.4f, -1f, 1280f, false, true);
+
+            if (hasCenterAccess)
+            {
+                oe.DrawCircle(cameraInfo, cSpan, centerPos, 2.8f, -1f, 1280f, false, true);
+            }
         }
     }
 }

@@ -12,6 +12,7 @@ namespace CentralTransitAccess
                 return;
 
             UnderpassBuilder.CachePrefabs();
+            StationPropRenderer.Create();
             AccessTool.Initialize();
             ToolbarButton.Create();
             Debug.Log("[CentralTransitAccess] Mod carregado com sucesso.");
@@ -21,6 +22,7 @@ namespace CentralTransitAccess
         {
             ToolbarButton.Destroy();
             AccessTool.Destroy();
+            StationPropRenderer.Destroy();
             UnderpassBuilder.ClearCache();
             base.OnLevelUnloading();
         }
