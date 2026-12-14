@@ -11,6 +11,7 @@ namespace CentralTransitAccess
             if (mode != LoadMode.LoadGame && mode != LoadMode.NewGame && mode != LoadMode.NewGameFromScenario)
                 return;
 
+            UnderpassBuilder.CachePrefabs();
             AccessTool.Initialize();
             ToolbarButton.Create();
             Debug.Log("[CentralTransitAccess] Mod carregado com sucesso.");
@@ -20,6 +21,7 @@ namespace CentralTransitAccess
         {
             ToolbarButton.Destroy();
             AccessTool.Destroy();
+            UnderpassBuilder.ClearCache();
             base.OnLevelUnloading();
         }
     }
